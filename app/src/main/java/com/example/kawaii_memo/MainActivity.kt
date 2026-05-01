@@ -30,6 +30,17 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Image
+import androidx.compose.animation.core.*
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.graphicsLayer
+import android.content.Context
+import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import com.google.gson.TypeAdapter
+import com.google.gson.reflect.TypeToken
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonWriter
 import com.example.kawaii_memo.ui.theme.KawaiiMemoTheme
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -46,10 +57,50 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    KawaiiMemoApp()
+                    KawaiiMemoApp(this)
                 }
             }
         }
+    }
+}
+
+// Simple storage helpers for Kawaii Memo
+object KawaiiStorage {
+    private const val PREFS_NAME = "kawaii_memo_prefs"
+    private const val TASKS_KEY = "tasks"
+    private const val NOTES_KEY = "notes"
+
+    private val gson: Gson = GsonBuilder()
+        .registerTypeAdapter(LocalDate::class.java, object : TypeAdapter<LocalDate>() {
+            override fun write(out: JsonWriter, value: LocalDate) { out.value(value.toString()) }
+            override fun read(`in`: JsonReader): LocalDate = LocalDate.parse(`in`.nextString())
+        })
+        .registerTypeAdapter(LocalDateTime::class.java, object : TypeAdapter<LocalDateTime>() {
+            override fun write(out: JsonWriter, value: LocalDateTime) { out.value(value.toString()) }
+            override fun read(`in`: JsonReader): LocalDateTime = LocalDateTime.parse(`in`.nextString())
+        })
+        .create()
+
+    fun saveTasks(context: Context, tasks: List<KawaiiMemoTask>) {
+        val json = gson.toJson(tasks)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(TASKS_KEY, json).apply()
+    }
+
+    fun loadTasks(context: Context): List<KawaiiMemoTask> {
+        val json = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(TASKS_KEY, null) ?: return emptyList()
+        val type = object : TypeToken<List<KawaiiMemoTask>>() {}.type
+        return gson.fromJson(json, type)
+    }
+
+    fun saveNotes(context: Context, notes: List<KawaiiNote>) {
+        val json = gson.toJson(notes)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(NOTES_KEY, json).apply()
+    }
+
+    fun loadNotes(context: Context): List<KawaiiNote> {
+        val json = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(NOTES_KEY, null) ?: return emptyList()
+        val type = object : TypeToken<List<KawaiiNote>>() {}.type
+        return gson.fromJson(json, type)
     }
 }
 
@@ -62,30 +113,127 @@ sealed class BottomTab(
     object Notes : BottomTab("Notes", Icons.Default.Edit)
 }
 
-class KawaiiMemoTask(
+data class KawaiiMemoTask(
     val id: String = UUID.randomUUID().toString(),
-    var title: String,
-    var description: String = "",
-    var date: LocalDate,
-    var createdAt: LocalDateTime = LocalDateTime.now(),
-    var updatedAt: LocalDateTime = LocalDateTime.now(),
-    completed: Boolean = false
-) {
-    var completed by mutableStateOf(completed)
-}
+    val title: String,
+    val description: String = "",
+    val date: LocalDate,
+    val createdAt: LocalDateTime = LocalDateTime.now(),
+    val updatedAt: LocalDateTime = LocalDateTime.now(),
+    val completed: Boolean = false
+)
 
-class KawaiiNote(
+data class KawaiiNote(
     val id: String = UUID.randomUUID().toString(),
-    var content: String,
-    var timestamp: LocalDateTime = LocalDateTime.now()
+    val content: String,
+    val timestamp: LocalDateTime = LocalDateTime.now()
 )
 
 @Composable
-fun KawaiiMemoApp() {
+fun BouncingKawaiiCharacter(
+    @DrawableRes drawableId: Int,
+    modifier: Modifier = Modifier,
+    size: Dp = 80.dp
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "kawaii_animation")
+    
+    val dy by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = -12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1500, easing = SineWaveEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "bounce"
+    )
+
+    val scale by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1500, easing = SineWaveEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scale"
+    )
+
+    val rotation by infiniteTransition.animateFloat(
+        initialValue = -2f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "rotation"
+    )
+
+    Image(
+        painter = painterResource(id = drawableId),
+        contentDescription = "Kawaii Character",
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                translationY = dy * density
+                scaleX = scale
+                scaleY = scale
+                rotationZ = rotation
+            }
+    )
+}
+
+private val SineWaveEasing = Easing { fraction ->
+    kotlin.math.sin(fraction * kotlin.math.PI.toFloat() / 1f)
+}
+
+@Composable
+fun KawaiiMemoApp(context: Context) {
     val pagerState = rememberPagerState(initialPage = 1, pageCount = { 3 })
-    val tasks = remember { mutableStateListOf<KawaiiMemoTask>() }
-    val notes = remember { mutableStateListOf<KawaiiNote>() }
-    var showAddDialog by remember { mutableStateOf(false) }
+    
+    // Initialize lists from storage
+    val tasks = remember { 
+        mutableStateListOf<KawaiiMemoTask>().apply { 
+            addAll(KawaiiStorage.loadTasks(context)) 
+        } 
+    }
+    val notes = remember { 
+        mutableStateListOf<KawaiiNote>().apply { 
+            addAll(KawaiiStorage.loadNotes(context)) 
+        } 
+    }
+    
+    // Save data whenever it changes
+    // Using a derived state to trigger saving on any list change
+    LaunchedEffect(tasks.toList()) {
+        KawaiiStorage.saveTasks(context, tasks)
+    }
+    LaunchedEffect(notes.toList()) {
+        KawaiiStorage.saveNotes(context, notes)
+    }
+
+    val onTaskToggle: (KawaiiMemoTask) -> Unit = { task ->
+        val index = tasks.indexOfFirst { it.id == task.id }
+        if (index != -1) {
+            tasks[index] = tasks[index].copy(completed = !tasks[index].completed)
+        }
+    }
+    
+    val onTaskDelete: (KawaiiMemoTask) -> Unit = { task ->
+        tasks.removeIf { it.id == task.id }
+    }
+    
+    val onNoteDelete: (KawaiiNote) -> Unit = { note ->
+        notes.removeIf { it.id == note.id }
+    }
+
+    val onClearCompleted: () -> Unit = {
+        tasks.removeIf { it.completed }
+    }
+
+    var showTaskDialog by remember { mutableStateOf(false) }
+    var showNoteDialog by remember { mutableStateOf(false) }
+    var editingTask by remember { mutableStateOf<KawaiiMemoTask?>(null) }
+    var editingNote by remember { mutableStateOf<KawaiiNote?>(null) }
+
     val scope = rememberCoroutineScope()
 
     Scaffold(
@@ -99,7 +247,15 @@ fun KawaiiMemoApp() {
         floatingActionButton = {
             if (pagerState.currentPage != 1) {
                 FloatingActionButton(
-                    onClick = { showAddDialog = true },
+                    onClick = { 
+                        if (pagerState.currentPage == 0) {
+                            editingTask = null
+                            showTaskDialog = true
+                        } else {
+                            editingNote = null
+                            showNoteDialog = true
+                        }
+                    },
                     containerColor = MaterialTheme.colorScheme.secondary,
                     contentColor = MaterialTheme.colorScheme.onSecondary,
                     shape = CircleShape
@@ -120,31 +276,63 @@ fun KawaiiMemoApp() {
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 when (page) {
-                    0 -> TasksScreen(tasks)
-                    1 -> TodayScreen(tasks)
-                    2 -> NotesScreen(notes)
+                    0 -> TasksScreen(
+                        tasks, 
+                        onTaskToggle, 
+                        onTaskDelete, 
+                        onTaskEdit = { 
+                            editingTask = it
+                            showTaskDialog = true
+                        },
+                        onClearCompleted = onClearCompleted
+                    )
+                    1 -> TodayScreen(tasks, onTaskToggle)
+                    2 -> NotesScreen(
+                        notes, 
+                        onNoteDelete,
+                        onNoteEdit = {
+                            editingNote = it
+                            showNoteDialog = true
+                        }
+                    )
                 }
             }
         }
 
-        if (showAddDialog) {
-            if (pagerState.currentPage == 0) {
-                CreateTaskDialog(
-                    onDismiss = { showAddDialog = false },
-                    onSave = { 
-                        tasks.add(it)
-                        showAddDialog = false
+        if (showTaskDialog) {
+            TaskDialog(
+                task = editingTask,
+                onDismiss = { showTaskDialog = false },
+                onSave = { title, description ->
+                    if (editingTask == null) {
+                        tasks.add(KawaiiMemoTask(title = title, description = description, date = LocalDate.now()))
+                    } else {
+                        val index = tasks.indexOfFirst { it.id == editingTask!!.id }
+                        if (index != -1) {
+                            tasks[index] = tasks[index].copy(title = title, description = description, updatedAt = LocalDateTime.now())
+                        }
                     }
-                )
-            } else if (pagerState.currentPage == 2) {
-                CreateNoteDialog(
-                    onDismiss = { showAddDialog = false },
-                    onSave = { 
-                        notes.add(it)
-                        showAddDialog = false
+                    showTaskDialog = false
+                }
+            )
+        }
+
+        if (showNoteDialog) {
+            NoteDialog(
+                note = editingNote,
+                onDismiss = { showNoteDialog = false },
+                onSave = { content ->
+                    if (editingNote == null) {
+                        notes.add(KawaiiNote(content = content))
+                    } else {
+                        val index = notes.indexOfFirst { it.id == editingNote!!.id }
+                        if (index != -1) {
+                            notes[index] = notes[index].copy(content = content, timestamp = LocalDateTime.now())
+                        }
                     }
-                )
-            }
+                    showNoteDialog = false
+                }
+            )
         }
     }
 }
@@ -199,9 +387,44 @@ fun CustomBottomNavigation(
 }
 
 @Composable
-fun TodayScreen(tasks: MutableList<KawaiiMemoTask>) {
+fun TaskProgressBar(progress: Float) {
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Daily Progress",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                "${(progress * 100).toInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Black,
+                color = MaterialTheme.colorScheme.secondary
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+                .clip(CircleShape),
+            color = MaterialTheme.colorScheme.secondary,
+            trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+        )
+    }
+}
+
+@Composable
+fun TodayScreen(tasks: List<KawaiiMemoTask>, onTaskToggle: (KawaiiMemoTask) -> Unit) {
     val today = LocalDate.now()
     val todayTasks = tasks.filter { it.date == today }
+    val progress = if (todayTasks.isEmpty()) 0f else todayTasks.count { it.completed }.toFloat() / todayTasks.size
     var currentTime by remember { mutableStateOf(LocalTime.now()) }
     
     // Random status message logic
@@ -244,7 +467,7 @@ fun TodayScreen(tasks: MutableList<KawaiiMemoTask>) {
         ) {
             InfoCard(
                 modifier = Modifier.weight(1.1f),
-                title = currentTime.format(DateTimeFormatter.ofPattern("HH:mm")),
+                title = currentTime.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)),
                 subtitle = "Current Time"
             )
             InfoCard(
@@ -270,9 +493,14 @@ fun TodayScreen(tasks: MutableList<KawaiiMemoTask>) {
                     )
                 }
             } else {
-                LazyColumn(modifier = Modifier.heightIn(max = 260.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-                    items(todayTasks) { task ->
-                        TaskItemMini(task)
+                Column {
+                    Box(modifier = Modifier.padding(horizontal = 24.dp)) {
+                        TaskProgressBar(progress)
+                    }
+                    LazyColumn(modifier = Modifier.heightIn(max = 260.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                        items(todayTasks, key = { it.id }) { task ->
+                            TaskItemMini(task, onToggle = { onTaskToggle(task) })
+                        }
                     }
                 }
             }
@@ -301,32 +529,43 @@ fun TodayScreen(tasks: MutableList<KawaiiMemoTask>) {
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
                 }
-                Surface(
-                    modifier = Modifier.size(80.dp),
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color.Transparent
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.daily_character),
-                        contentDescription = "Kawaii Character",
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                BouncingKawaiiCharacter(
+                    drawableId = R.drawable.daily_character,
+                    size = 80.dp
+                )
             }
         }
     }
 }
 
 @Composable
-fun TasksScreen(tasks: MutableList<KawaiiMemoTask>) {
+fun TasksScreen(
+    tasks: List<KawaiiMemoTask>,
+    onTaskToggle: (KawaiiMemoTask) -> Unit,
+    onTaskDelete: (KawaiiMemoTask) -> Unit,
+    onTaskEdit: (KawaiiMemoTask) -> Unit,
+    onClearCompleted: () -> Unit
+) {
     Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-        Text(
-            "Task List",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.ExtraBold,
-            color = MaterialTheme.colorScheme.primary,
-            letterSpacing = (-1).sp
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "Task List",
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary,
+                letterSpacing = (-1).sp
+            )
+            
+            if (tasks.any { it.completed }) {
+                TextButton(onClick = onClearCompleted) {
+                    Text("Clear Done", color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
 
         Spacer(Modifier.height(24.dp))
 
@@ -343,8 +582,13 @@ fun TasksScreen(tasks: MutableList<KawaiiMemoTask>) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(tasks) { task ->
-                    TaskCardFull(task, onDelete = { tasks.remove(task) })
+                items(tasks, key = { it.id }) { task ->
+                    TaskCardFull(
+                        task = task,
+                        onToggle = { onTaskToggle(task) },
+                        onDelete = { onTaskDelete(task) },
+                        onEdit = { onTaskEdit(task) }
+                    )
                 }
             }
         }
@@ -352,7 +596,11 @@ fun TasksScreen(tasks: MutableList<KawaiiMemoTask>) {
 }
 
 @Composable
-fun NotesScreen(notes: MutableList<KawaiiNote>) {
+fun NotesScreen(
+    notes: List<KawaiiNote>, 
+    onNoteDelete: (KawaiiNote) -> Unit,
+    onNoteEdit: (KawaiiNote) -> Unit
+) {
     Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
         Text(
             "My Notes",
@@ -377,8 +625,8 @@ fun NotesScreen(notes: MutableList<KawaiiNote>) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(notes) { note ->
-                    NoteCard(note, onDelete = { notes.remove(note) })
+                items(notes, key = { it.id }) { note ->
+                    NoteCard(note, onDelete = { onNoteDelete(note) }, onClick = { onNoteEdit(note) })
                 }
             }
         }
@@ -386,9 +634,9 @@ fun NotesScreen(notes: MutableList<KawaiiNote>) {
 }
 
 @Composable
-fun NoteCard(note: KawaiiNote, onDelete: () -> Unit) {
+fun NoteCard(note: KawaiiNote, onDelete: () -> Unit, onClick: () -> Unit) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable { onClick() },
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(20.dp),
         tonalElevation = 1.dp
@@ -396,7 +644,7 @@ fun NoteCard(note: KawaiiNote, onDelete: () -> Unit) {
         Column(modifier = Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    note.timestamp.format(DateTimeFormatter.ofPattern("HH:mm, dd MMM")),
+                    note.timestamp.format(DateTimeFormatter.ofPattern("HH:mm, dd MMM", Locale.ENGLISH)),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
                 )
@@ -464,13 +712,22 @@ fun KawaiiCard(
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
                     .padding(horizontal = 24.dp, vertical = 14.dp)
             ) {
-                Text(
-                    text = title.uppercase(),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    letterSpacing = 2.sp
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = title.uppercase(),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        letterSpacing = 2.sp
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Icon(
+                        Icons.Default.Star, 
+                        contentDescription = null, 
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
             content()
         }
@@ -478,7 +735,7 @@ fun KawaiiCard(
 }
 
 @Composable
-fun TaskItemMini(task: KawaiiMemoTask) {
+fun TaskItemMini(task: KawaiiMemoTask, onToggle: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -487,7 +744,7 @@ fun TaskItemMini(task: KawaiiMemoTask) {
     ) {
         Checkbox(
             checked = task.completed,
-            onCheckedChange = { task.completed = it },
+            onCheckedChange = { onToggle() },
             colors = CheckboxDefaults.colors(
                 checkedColor = MaterialTheme.colorScheme.secondary,
                 uncheckedColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
@@ -506,9 +763,9 @@ fun TaskItemMini(task: KawaiiMemoTask) {
 }
 
 @Composable
-fun TaskCardFull(task: KawaiiMemoTask, onDelete: () -> Unit) {
+fun TaskCardFull(task: KawaiiMemoTask, onToggle: () -> Unit, onDelete: () -> Unit, onEdit: () -> Unit) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable { onEdit() },
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(24.dp),
         tonalElevation = 1.dp
@@ -518,7 +775,13 @@ fun TaskCardFull(task: KawaiiMemoTask, onDelete: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(task.title, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    task.title, 
+                    fontWeight = FontWeight.Bold, 
+                    fontSize = 20.sp, 
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = TextStyle(textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None)
+                )
                 if (task.description.isNotBlank()) {
                     Text(task.description, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
                 }
@@ -527,7 +790,7 @@ fun TaskCardFull(task: KawaiiMemoTask, onDelete: () -> Unit) {
                     Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        task.date.format(DateTimeFormatter.ofPattern("EEEE, d MMM")),
+                        task.date.format(DateTimeFormatter.ofPattern("EEEE, d MMM", Locale.ENGLISH)),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
@@ -536,7 +799,7 @@ fun TaskCardFull(task: KawaiiMemoTask, onDelete: () -> Unit) {
             }
             Checkbox(
                 checked = task.completed,
-                onCheckedChange = { task.completed = it },
+                onCheckedChange = { onToggle() },
                 colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.secondary)
             )
             IconButton(onClick = onDelete) {
@@ -547,15 +810,19 @@ fun TaskCardFull(task: KawaiiMemoTask, onDelete: () -> Unit) {
 }
 
 @Composable
-fun CreateTaskDialog(onDismiss: () -> Unit, onSave: (KawaiiMemoTask) -> Unit) {
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
+fun TaskDialog(
+    task: KawaiiMemoTask? = null,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit
+) {
+    var title by remember { mutableStateOf(task?.title ?: "") }
+    var description by remember { mutableStateOf(task?.description ?: "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(32.dp),
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("New Task \u2728", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black) },
+        title = { Text(if (task == null) "New Task \u2728" else "Edit Task \u2728", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 OutlinedTextField(
@@ -576,11 +843,11 @@ fun CreateTaskDialog(onDismiss: () -> Unit, onSave: (KawaiiMemoTask) -> Unit) {
         },
         confirmButton = {
             Button(
-                onClick = { if (title.isNotBlank()) onSave(KawaiiMemoTask(title = title, description = description, date = LocalDate.now())) },
+                onClick = { if (title.isNotBlank()) onSave(title, description) },
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
             ) {
-                Text("Add Task", fontWeight = FontWeight.Black)
+                Text(if (task == null) "Add Task" else "Save Changes", fontWeight = FontWeight.Black)
             }
         },
         dismissButton = {
@@ -592,14 +859,18 @@ fun CreateTaskDialog(onDismiss: () -> Unit, onSave: (KawaiiMemoTask) -> Unit) {
 }
 
 @Composable
-fun CreateNoteDialog(onDismiss: () -> Unit, onSave: (KawaiiNote) -> Unit) {
-    var content by remember { mutableStateOf("") }
+fun NoteDialog(
+    note: KawaiiNote? = null,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var content by remember { mutableStateOf(note?.content ?: "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(32.dp),
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("New Note \uD83D\uDCDD", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black) },
+        title = { Text(if (note == null) "New Note \uD83D\uDCDD" else "Edit Note \uD83D\uDCDD", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black) },
         text = {
             OutlinedTextField(
                 value = content,
@@ -611,11 +882,11 @@ fun CreateNoteDialog(onDismiss: () -> Unit, onSave: (KawaiiNote) -> Unit) {
         },
         confirmButton = {
             Button(
-                onClick = { if (content.isNotBlank()) onSave(KawaiiNote(content = content)) },
+                onClick = { if (content.isNotBlank()) onSave(content) },
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
             ) {
-                Text("Save Note", fontWeight = FontWeight.Black)
+                Text(if (note == null) "Save Note" else "Save Changes", fontWeight = FontWeight.Black)
             }
         },
         dismissButton = {
